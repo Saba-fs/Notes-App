@@ -40,6 +40,9 @@ async function addNote(title,content) {
                 title:title,
                 content:content })
         })
+        if (!response.ok) {
+            throw new Error("Failed to create note")
+        }
 
         const newNote=await response.json()
         console.log("note created:",newNote)
@@ -85,7 +88,7 @@ function renderNotes(notes){
             <h3>${note.title}</h3>
             <p>${note.content}</p>
             <small>${new Date(note.createdAt).toLocaleString()}</small>
-            <button class="delete-btn" onclick="deleteNote(${note.id})">Delete</button>
+            <button class="delete-btn" onclick="deleteNote('${note._id}')">Delete</button>
         `
         notesContainer.appendChild(noteElement)
     })

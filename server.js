@@ -1,60 +1,60 @@
+
+require("dotenv").config()
+
 const http = require("http")
 const fs = require("fs")
 const path = require("path")
 const { URL } = require("url")
 
-const publicPath = path.join(__dirname, "public")
+const mongoose = require("mongoose")
+const connectDB = require("./config/db")
+const Note = require("./models/Note")
 
-const notesFile = path.join(__dirname, "data", "notes.json")
+const publicPath = path.join(__dirname, "public")
 
 const server = http.createServer(async (req, res) => {
 
-    const url = req.url
-    const method = req.method
     const parsedUrl = new URL(req.url, `http://${req.headers.host}`)
+    const url = parsedUrl.pathname
+    const method = req.method
 
-    console.log("request received")
     console.log("URL:", url)
     console.log("Method:", method)
 
-    //GET API
+    //GET API - fetch all notes
 
     if (url === "/api/notes" && method === "GET") {
         try {
-            const data = await fs.promises.readFile(notesFile, "utf-8")
-            const notes = JSON.parse(data)
 
-            res.writeHead(200, { "content-type": "application/json" })
+            const notes = await Note.find().sort({ createdAt: -1 })
+            res.writeHead(200, { "content-type": "application/json" }) //content-type: application/json tells the browser that the response contains JSON data.
             res.end(JSON.stringify(notes))
             return
-        } catch (error) {
 
+        } catch (error) {
+            console.log("GET API error:", error)
             res.writeHead(500, { "content-type": "application/json" })
             res.end(JSON.stringify({ message: "Failed to fetch notes." }))
             return
         }
     }
 
-    //POST API
+    //POST API - create a new note
 
     if (url === "/api/notes" && method === "POST") {
 
-        let body = ""
+        let body = "" //When the client sends data, Node.js receives that data in chunks.We need an empty string to collect those chunks.
+
         // Receive data chunks
         req.on("data", (chunk) => { body += chunk.toString() })
+
         // When all data is received
         req.on("end", async () => {
             let newNoteData
-
             try {
                 newNoteData = JSON.parse(body)
-            } catch (error) {
-                res.writeHead(400, { "content-type": "application/json" })
-                res.end(JSON.stringify({ message: "Invalid JSON" }))
-                return
-            }
 
-            if (!newNoteData || typeof newNoteData !== "object" ||
+               if (!newNoteData || typeof newNoteData !== "object" ||
                 typeof newNoteData.title !== "string" || typeof newNoteData.content !== "string" ||
                 !newNoteData.title.trim() || !newNoteData.content.trim()) {
 
@@ -62,32 +62,23 @@ const server = http.createServer(async (req, res) => {
                 res.end(JSON.stringify({ message: "Title and content are required" }))
                 return
             }
-            try {
-                // Read existing notes
-                const data = await fs.promises.readFile(notesFile, "utf-8")
-                const notes = JSON.parse(data)
 
-                // create new note
-                const newNote = {
-                    id: Date.now(),
-                    title: newNoteData.title.trim(),
-                    content: newNoteData.content.trim(),
-                    createdAt: new Date().toISOString()
-                }
-
-                // add note to array
-                notes.push(newNote)
-
-                // save updated notes
-                await fs.promises.writeFile(notesFile, JSON.stringify(notes, null, 2))
-                res.writeHead(201, { "content-type": "application/json" })
-                res.end(JSON.stringify(newNote))
+            // create and save note in mongoDB
+            const newNote=await Note.create({
+                title:newNoteData.title.trim(),
+                content:newNoteData.content.trim()
+            })
+            res.writeHead(201,{"content-type":"application/json"})
+            res.end(JSON.stringify(newNote))
 
             } catch (error) {
-                console.log("POST api error:", error)
 
-                res.writeHead(500, { "content-type": "application/json" })
-                res.end(JSON.stringify({ message: "Failed to create note" }))
+                console.log("POST API error:", error)
+
+                const isInvalidJSON = error instanceof SyntaxError
+                res.writeHead(isInvalidJSON ? 400 : 500,  { "content-type": "application/json" })
+                res.end(JSON.stringify({ message: isInvalidJSON?"Invalid JSON":"Failed to create note" }))
+            
             }
 
         })
@@ -96,35 +87,31 @@ const server = http.createServer(async (req, res) => {
 
     //DELETE API
 
-    if (parsedUrl.pathname === "/api/notes" && method === "DELETE") {
+    if (url === "/api/notes" && method === "DELETE") {
 
-        const rawId = parsedUrl.searchParams.get("id")
+        const id = parsedUrl.searchParams.get("id")
 
-        if (!rawId || !Number.isFinite(Number(rawId))) {
+        if (!id || !mongoose.isValidObjectId(id)) {
+
             res.writeHead(400, { "content-type": "application/json" })
-            return res.end(JSON.stringify({ message: "Valid note ID is required" }))
+            res.end(JSON.stringify({ message: "Valid note ID is required" }))
+            return
         }
-        const id = Number(rawId)
 
         try {
-            const data = await fs.promises.readFile(notesFile, "utf-8")
-            const notes = JSON.parse(data)
 
-            const updatedNotes = notes.filter(note => note.id !== id)
-
-            if (notes.length === updatedNotes.length) {
-                res.writeHead(404, { "content-type": "application/json" })
-                return res.end(JSON.stringify({ message: "Note not found" }))
+            const deletedNote=await Note.findByIdAndDelete(id)
+            if(!deletedNote){
+                res.writeHead(400,{"content-type":"application/json"})
+                res.end(JSON.stringify({message:"Note not found"}))
+                return
             }
-
-            await fs.promises.writeFile(notesFile, JSON.stringify(updatedNotes, null, 2))
-
-            res.writeHead(200, { "content-type": "application/json" })
-            res.end(JSON.stringify({ message: "Note deleted successfully" }))
+            res.writeHead(200,{"content-type":"application/json"})
+            res.end(JSON.stringify({message:"Note deleted successfully"}))
 
         } catch (error) {
 
-            console.log("Delete api error:", error)
+            console.log("DELETE API error:", error)
 
             res.writeHead(500, { "content-type": "application/json" })
             res.end(JSON.stringify({ message: "Failed to delete note" }))
@@ -172,36 +159,22 @@ const server = http.createServer(async (req, res) => {
 
 })
 
-
+//connect mongoDB and start server
 
 async function initializeServer() {
     try {
-        // Create data directory if it doesn't exist
-        await fs.promises.mkdir(path.dirname(notesFile), { recursive: true })
-
-        // Check whether notes.json exists
-        await fs.promises.readFile(notesFile, "utf-8")
-        console.log("notes.json file already exists")
+        
+        await connectDB()
+        server.listen(3000,()=>{
+            console.log("server running at port 3000")
+        })
 
     } catch (error) {
-        if (error.code === "ENOENT") {
-            console.log("notes.json not found.Creating file..")
-
-            //crate empty JSON array
-            await fs.promises.writeFile(notesFile, "[]")
-            console.log("notes.json created successfully.")
-        } else {
-            console.log("Error initializing notes file:", error)
-            return
-        }
+        
+        console.log("Server initialization failed",error.message)
+        process.exit(1)
     }
 
-    // start server only after file initialization
-    server.listen(3000, () => {
-        console.log('Server running at the PORT 3000')
-    })
 }
 
-
 initializeServer()
-
